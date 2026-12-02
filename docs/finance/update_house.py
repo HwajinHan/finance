@@ -2,9 +2,23 @@ import os
 import json
 import requests
 
+def fetch_index_price(symbol):
+    """야후 파이낸스 공개 차트 API로 KOSPI(^KS11), NASDAQ(^IXIC) 종가 조회"""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        res = requests.get(url, headers=headers, timeout=10)
+        data = res.json()
+        meta = data["chart"]["result"][0]["meta"]
+        price = meta.get("regularMarketPrice", 0)
+        return f"{price:,.2f}" if price else "-"
+    except Exception as e:
+        print(f"지수 조회 실패 ({symbol}): {e}")
+        return "-"
+
 def main():
     apt_id = "29981"
-    target_area = "59"  # 전용 59.91㎡
+    target_area = "59"
 
     url = f"https://api.kbland.kr/land-complex/complex/mpriByType?단지기본일련번호={apt_id}"
     headers = {
@@ -34,12 +48,18 @@ def main():
         if len(base_date) == 8 else "KB시세"
     )
 
+    # KOSPI, NASDAQ 함께 조회
+    kospi_val = fetch_index_price("^KS11")
+    nasdaq_val = fetch_index_price("^IXIC")
+
     result = {
         "apt_id": apt_id,
         "area": str(selected.get("전용면적", target_area)),
         "price_won": price_man * 10000,
         "date": formatted_date,
-        "source": "KB시세"
+        "source": "KB시세",
+        "kospi": kospi_val,
+        "nasdaq": nasdaq_val
     }
 
     os.makedirs("docs/finance", exist_ok=True)
