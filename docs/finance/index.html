@@ -28,7 +28,64 @@
             margin-bottom: 14px;
             box-shadow: 0 10px 25px -5px rgba(59, 130, 246, 0.3);
         }
-        .hero-label { font-size: 13px; opacity: 0.85; margin-bottom: 4px; }
+        .hero-top-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+        .hero-label { font-size: 13px; opacity: 0.85; }
+        
+        /* 우상단 부동산 포함 토글 스위치 */
+        .house-toggle-wrap {
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            background: rgba(255, 255, 255, 0.16);
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 11.5px;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+        }
+        .switch {
+            position: relative;
+            display: inline-block;
+            width: 32px;
+            height: 18px;
+        }
+        .switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background-color: rgba(255, 255, 255, 0.32);
+            transition: .25s;
+            border-radius: 20px;
+        }
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 14px;
+            width: 14px;
+            left: 2px;
+            bottom: 2px;
+            background-color: white;
+            transition: .25s;
+            border-radius: 50%;
+        }
+        input:checked + .slider {
+            background-color: #10b981;
+        }
+        input:checked + .slider:before {
+            transform: translateX(14px);
+        }
+
         .hero-total { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 12px; }
         .market-pills { 
             display: flex; 
@@ -160,7 +217,16 @@
     <div class="container">
         <!-- 상단 헤더 -->
         <div class="hero-card">
-            <div class="hero-label">총 순자산</div>
+            <div class="hero-top-row">
+                <div class="hero-label" id="heroLabelText">총 순자산 (부동산 포함)</div>
+                <label class="house-toggle-wrap" title="총 순자산에 우리집 시세 포함 여부">
+                    <span>🏠 부동산 포함</span>
+                    <span class="switch">
+                        <input type="checkbox" id="includeHouseToggle" checked onchange="toggleHouseInclusion()">
+                        <span class="slider"></span>
+                    </span>
+                </label>
+            </div>
             <div class="hero-total" id="totalNetWorth">- 원</div>
             <div class="market-pills">
                 <span class="market-pill">KOSPI <strong id="kospiVal">-</strong></span>
@@ -350,7 +416,10 @@
 
         let doughnutChartInstance = null;
         let globalRawItems = [];
-        let globalTotalWorthNum = 0;
+        let globalFinancialWorthNum = 0; // 순수 금융자산 합계
+        let globalHousePriceNum = 0;     // 우리집 시세 (원)
+        let globalHouseNote = "KB부동산 시세";
+        let currentPerspective = 'default';
 
         function parseKoreanWon(valStr) {
             if (!valStr) return 0;
@@ -376,6 +445,26 @@
                 return total;
             }
             return parseInt(str.replace(/[^0-9]/g, ''), 10) || 0;
+        }
+
+        function isHouseIncluded() {
+            const toggle = document.getElementById('includeHouseToggle');
+            return toggle ? toggle.checked : true;
+        }
+
+        function getActiveTotalWorth() {
+            return globalFinancialWorthNum + (isHouseIncluded() ? globalHousePriceNum : 0);
+        }
+
+        // 우상단 토글 변경 시 총 순자산 + 대시보드 차트/비중 즉시 재계산
+        function toggleHouseInclusion() {
+            const include = isHouseIncluded();
+            const activeTotal = getActiveTotalWorth();
+
+            document.getElementById('heroLabelText').innerText = include ? "총 순자산 (부동산 포함)" : "총 금융 순자산";
+            document.getElementById('totalNetWorth').innerText = activeTotal > 0 ? (activeTotal.toLocaleString() + " 원") : "- 원";
+
+            changePerspective(currentPerspective, null);
         }
 
         async function fetchSheetFullDataByName(sheetName) {
@@ -405,11 +494,13 @@
         }
 
         function changePerspective(type, chipElement) {
+            currentPerspective = type;
             if (chipElement) {
                 document.querySelectorAll('.filter-chip').forEach(btn => btn.classList.remove('active'));
                 chipElement.classList.add('active');
             }
 
+            const includeHouse = isHouseIncluded() && globalHousePriceNum > 0;
             let groups = [];
             let chartHeader = "자산군 구성 비중";
 
@@ -421,6 +512,14 @@
                     note: item.note,
                     color: item.color
                 }));
+                if (includeHouse) {
+                    groups.push({
+                        title: "🏠 우리집 (부동산)",
+                        amount: globalHousePriceNum,
+                        note: globalHouseNote,
+                        color: "#0ea5e9"
+                    });
+                }
             } else if (type === 'lock') {
                 chartHeader = "인출 가능 시점 및 봉인 여부";
                 let liquid = 0, semi = 0, locked55 = 0, lockedNat = 0;
@@ -444,6 +543,14 @@
                     { title: "🔒 55세/퇴직 봉인", amount: locked55, note: "연금저축, IRP, 퇴직금 (조기해지 페널티)", color: "#f59e0b" },
                     { title: "🏛️ 국가 보장 봉인", amount: lockedNat, note: "국민연금 (만 67세 수령 개시)", color: "#64748b" }
                 ];
+                if (includeHouse) {
+                    groups.push({
+                        title: "🏠 실물 부동산",
+                        amount: globalHousePriceNum,
+                        note: `${globalHouseNote} (매도 시 현금화)`,
+                        color: "#0ea5e9"
+                    });
+                }
             } else if (type === 'risk') {
                 chartHeader = "안전 자산 vs 공격 투자 비중";
                 let safe = 0, growth = 0;
@@ -457,9 +564,18 @@
                     }
                 });
 
+                if (includeHouse) {
+                    safe += globalHousePriceNum;
+                }
+
                 groups = [
                     { title: "📈 공격 성장 자산", amount: growth, note: "국내주식, 해외주식, ISA", color: "#ec4899" },
-                    { title: "🛡️ 안전 방어 자산", amount: safe, note: "유동현금, 연금 원금, 퇴직금, 국민연금", color: "#06b6d4" }
+                    { 
+                        title: "🛡️ 안전 방어 자산", 
+                        amount: safe, 
+                        note: includeHouse ? "유동현금, 연금, 퇴직금, 국민연금, 부동산" : "유동현금, 연금 원금, 퇴직금, 국민연금", 
+                        color: "#06b6d4" 
+                    }
                 ];
             }
 
@@ -473,10 +589,11 @@
             const colors = [];
             let subCardsHtml = "";
             let listHtml = "";
+            const totalBase = getActiveTotalWorth();
 
             groups.forEach((g, idx) => {
                 const color = g.color || COLOR_PALETTE[idx % COLOR_PALETTE.length];
-                const weightPct = globalTotalWorthNum > 0 ? ((g.amount / globalTotalWorthNum) * 100).toFixed(1) + "%" : "0%";
+                const weightPct = totalBase > 0 ? ((g.amount / totalBase) * 100).toFixed(1) + "%" : "0%";
                 
                 labels.push(g.title);
                 values.push(g.amount);
@@ -605,8 +722,10 @@
                     .then(res => res.json())
                     .then(house => {
                         if (house.price_won && house.price_won > 0) {
-                            const eok = (house.price_won / 100000000).toFixed(2);
+                            globalHousePriceNum = Number(house.price_won);
+                            const eok = (globalHousePriceNum / 100000000).toFixed(2);
                             const dateTag = house.date ? ` (${house.date})` : "";
+                            globalHouseNote = `KB부동산 시세${dateTag}`;
                             document.getElementById('houseVal').innerText = `${eok}억${dateTag}`;
                         } else {
                             document.getElementById('houseVal').innerText = house.date || "-";
@@ -617,6 +736,8 @@
                         if (house.nasdaq && house.nasdaq !== "-") {
                             document.getElementById('nasdaqVal').innerText = house.nasdaq;
                         }
+                        // 시세 로드 후 상단 총액 및 차트 재반영
+                        toggleHouseInclusion();
                     })
                     .catch(() => {
                         document.getElementById('houseVal').innerText = "-";
@@ -637,8 +758,7 @@
                     totalWorth = dashRows[1][1] || "0";
                 }
                 
-                globalTotalWorthNum = parseKoreanWon(totalWorth);
-                document.getElementById('totalNetWorth').innerText = (typeof totalWorth === 'number' ? totalWorth.toLocaleString() : totalWorth) + " 원";
+                globalFinancialWorthNum = parseKoreanWon(totalWorth);
 
                 // KOSPI / NASDAQ (시트 값이 있을 경우 덮어쓰기)
                 let kospi = "-";
@@ -682,9 +802,8 @@
                     });
                 }
 
-                // 시작하자마자 기본 계좌 화면 즉시 렌더링
-                const defaultBtn = document.querySelector('.filter-chip.active');
-                changePerspective('default', defaultBtn);
+                // 상단 총액 및 기본 계좌 화면 즉시 렌더링
+                toggleHouseInclusion();
 
                 // 2. 세부 탭들 렌더링
                 if (APP_CONFIG.TABS.OVERSEAS) {
