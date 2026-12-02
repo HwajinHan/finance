@@ -41,6 +41,7 @@
         .split-sub-weight { font-size: 12px; font-weight: 700; color: var(--primary); margin-top: 4px; display: inline-block; }
         .chart-box { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 18px; margin-bottom: 16px; }
         .chart-title { font-size: 14px; font-weight: 700; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+        .chart-sub-hint { font-size: 11.5px; color: var(--text-sub); margin: -6px 0 10px 0; }
         .diff-mode-group { display: inline-flex; background: #f1f5f9; padding: 3px; border-radius: 9px; gap: 2px; }
         .diff-mode-btn { border: none; background: transparent; padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 700; color: var(--text-sub); cursor: pointer; }
         .diff-mode-btn.active { background: #ffffff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
@@ -122,11 +123,19 @@
 
         <div id="tab-history" class="panel">
             <div class="chart-box">
-                <div class="chart-title">자산군별 누적 추이 비교</div>
+                <div class="chart-title">
+                    <span id="historyChartTitle">자산군별 누적 추이 비교</span>
+                    <div class="diff-mode-group">
+                        <button class="diff-mode-btn active" onclick="switchHistoryChartMode('amount', this)">금액(억)</button>
+                        <button class="diff-mode-btn" onclick="switchHistoryChartMode('index', this)">지수 비교(%)</button>
+                    </div>
+                </div>
+                <div class="chart-sub-hint" id="historyChartHint" style="display: none;">스프레드시트의 KOSPI·NASDAQ과 내 자산의 첫 기록일을 0%로 맞추어 변동 추이를 겹쳐 비교합니다.</div>
                 <div style="position: relative; width: 100%; height: 350px;">
                     <canvas id="historyLineChart"></canvas>
                 </div>
             </div>
+
             <div class="chart-box" id="historyDiffBox" style="display: none;">
                 <div class="chart-title">
                     <span>기준일 대비 변동 내역</span>
@@ -199,13 +208,18 @@
     <script>
         const COLOR_PALETTE = ['#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899', '#06b6d4', '#64748b', '#f97316', '#14b8a6'];
         let doughnutChartInstance = null;
+        let historyChartInstance = null;
         let globalRawItems = [];
         let globalFinancialWorthNum = 0;
         let globalHousePriceNum = 0;
         let globalHouseNote = "KB부동산 시세";
         let currentPerspective = 'default';
+
         let globalHistoryDates = [];
         let globalHistorySeriesMap = null;
+        let globalSheetKospiArr = [];
+        let globalSheetNasdaqArr = [];
+        let currentHistoryChartMode = 'amount'; // 'amount' | 'index'
         let currentDiffMode = 'prev';
 
         function parseKoreanWon(valStr) {
@@ -225,12 +239,26 @@
             return parseInt(str.replace(/[^0-9]/g, ''), 10) || 0;
         }
 
+        function parseFloatNum(valStr) {
+            if (valStr === null || valStr === undefined || valStr === "") return null;
+            if (typeof valStr === 'number') return valStr > 0 ? valStr : null;
+            const cleaned = String(valStr).replace(/,/g, '').replace(/[^0-9.-]/g, '').trim();
+            const num = parseFloat(cleaned);
+            return (!isNaN(num) && num > 0) ? num : null;
+        }
+
         function formatCompactDiffWon(diffWon) {
             const absVal = Math.abs(diffWon);
             const sign = diffWon > 0 ? "+" : (diffWon < 0 ? "-" : "");
             if (absVal >= 100000000) return `${sign}${(absVal / 100000000).toFixed(2)}억`;
             if (absVal >= 10000) return `${sign}${Math.round(absVal / 10000).toLocaleString()}만`;
             return `${sign}${absVal.toLocaleString()}원`;
+        }
+
+        function toPctChangeSeries(arr) {
+            const base = arr.find(v => v !== null && v !== undefined && v > 0);
+            if (!base) return arr.map(() => null);
+            return arr.map(v => (v !== null && v !== undefined && v > 0) ? Number((((v - base) / base) * 100).toFixed(2)) : null);
         }
 
         function isHouseIncluded() {
@@ -348,10 +376,136 @@
             }
         }
 
+        function switchHistoryChartMode(mode, btnEl) {
+            currentHistoryChartMode = mode;
+            if (btnEl) {
+                btnEl.parentElement.querySelectorAll('.diff-mode-btn').forEach(b => b.classList.remove('active'));
+                btnEl.classList.add('active');
+            }
+            document.getElementById('historyChartTitle').innerText = mode === 'index' ? "내 자산 vs KOSPI·NASDAQ 변동률(%)" : "자산군별 누적 추이 비교";
+            document.getElementById('historyChartHint').style.display = mode === 'index' ? 'block' : 'none';
+            renderHistoryChart();
+        }
+
+        function renderHistoryChart() {
+            if (!globalHistoryDates.length || !globalHistorySeriesMap) return;
+            if (historyChartInstance) {
+                historyChartInstance.destroy();
+                historyChartInstance = null;
+            }
+
+            let datasets = [];
+            if (currentHistoryChartMode === 'amount') {
+                datasets = Object.keys(globalHistorySeriesMap).map((colIdx, idx) => {
+                    const s = globalHistorySeriesMap[colIdx];
+                    const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
+                    return {
+                        label: s.label,
+                        data: s.data,
+                        borderColor: color,
+                        backgroundColor: color,
+                        borderWidth: s.isTotal ? 3.5 : 1.8,
+                        tension: 0.25,
+                        pointRadius: 3,
+                        pointHoverRadius: 6,
+                        fill: false
+                    };
+                });
+            } else {
+                // 지수 비교(%) 모드: 주요 자산군(총 순자산, 해외주식, 국내주식, ISA) + 시트에 기록된 KOSPI·NASDAQ을 0% 출발 변동률로 겹쳐 표시
+                const focusCols = ["1", "6", "4", "8"];
+                focusCols.forEach((colIdx, idx) => {
+                    const s = globalHistorySeriesMap[colIdx];
+                    if (!s) return;
+                    const pctArr = toPctChangeSeries(s.data);
+                    if (pctArr.every(v => v === null)) return;
+                    const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[idx % COLOR_PALETTE.length];
+                    datasets.push({
+                        label: s.label,
+                        data: pctArr,
+                        borderColor: color,
+                        backgroundColor: color,
+                        borderWidth: s.isTotal ? 3.5 : 2,
+                        tension: 0.25,
+                        pointRadius: 3,
+                        fill: false
+                    });
+                });
+
+                const kospiPct = toPctChangeSeries(globalSheetKospiArr);
+                const nasdaqPct = toPctChangeSeries(globalSheetNasdaqArr);
+
+                if (kospiPct.some(v => v !== null)) {
+                    datasets.push({
+                        label: "KOSPI (시트)",
+                        data: kospiPct,
+                        borderColor: "#dc2626",
+                        backgroundColor: "#dc2626",
+                        borderWidth: 2.3,
+                        borderDash: [5, 4],
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        fill: false
+                    });
+                }
+                if (nasdaqPct.some(v => v !== null)) {
+                    datasets.push({
+                        label: "NASDAQ (시트)",
+                        data: nasdaqPct,
+                        borderColor: "#7c3aed",
+                        backgroundColor: "#7c3aed",
+                        borderWidth: 2.3,
+                        borderDash: [5, 4],
+                        tension: 0.25,
+                        pointRadius: 2.5,
+                        fill: false
+                    });
+                }
+            }
+
+            historyChartInstance = new Chart(document.getElementById('historyLineChart'), {
+                type: 'line',
+                data: { labels: globalHistoryDates, datasets: datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { display: true, position: 'bottom', labels: { boxWidth: 12, font: { size: 11, weight: '600' }, padding: 8 } },
+                        tooltip: {
+                            callbacks: {
+                                label: function(c) {
+                                    if (c.parsed.y === null) return `${c.dataset.label}: 데이터 없음`;
+                                    if (currentHistoryChartMode === 'index') {
+                                        const sign = c.parsed.y > 0 ? "+" : "";
+                                        return `${c.dataset.label}: ${sign}${c.parsed.y.toFixed(2)}%`;
+                                    }
+                                    return `${c.dataset.label}: ${c.parsed.y.toLocaleString()} 원`;
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            ticks: {
+                                callback: function(v) {
+                                    if (currentHistoryChartMode === 'index') {
+                                        const sign = v > 0 ? "+" : "";
+                                        return `${sign}${v.toFixed(1)}%`;
+                                    }
+                                    return (v / 100000000).toFixed(1) + '억';
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
         function switchDiffBaseline(mode, btnEl) {
             currentDiffMode = mode;
             if (btnEl) {
-                document.querySelectorAll('.diff-mode-btn').forEach(b => b.classList.remove('active'));
+                btnEl.parentElement.querySelectorAll('.diff-mode-btn').forEach(b => b.classList.remove('active'));
                 btnEl.classList.add('active');
             }
             renderHistoryComparison();
@@ -483,6 +637,7 @@
                 if (APP_CONFIG.TABS.HISTORY) {
                     const hisData = await fetchSheetFullDataByName(APP_CONFIG.TABS.HISTORY);
                     const hisRows = hisData.rows;
+                    const hisCols = hisData.cols || [];
                     if (hisRows && hisRows.length > 0) {
                         const DEFINED_HEADERS = [
                             { col: 0, label: "기록 일자", isDate: true }, { col: 1, label: "총 순자산", isTotal: true },
@@ -490,9 +645,20 @@
                             { col: 6, label: "2-2.해외주식" }, { col: 8, label: "3.ISA" }, { col: 9, label: "4.연금&보험" },
                             { col: 10, label: "5.퇴직연금(IRP)" }, { col: 11, label: "국민연금" }, { col: 12, label: "퇴직금" }
                         ];
-                        const dates = [], seriesMap = {};
-                        DEFINED_HEADERS.filter(h => !h.isDate).forEach(h => { seriesMap[h.col] = { label: h.label, isTotal: !!h.isTotal, data: [] }; });
+
+                        // 시트 헤더(cols 또는 첫 번째 행)에서 KOSPI / NASDAQ 열 인덱스 자동 탐지
                         const isFirstRowHeader = String(hisRows[0][0]).includes("일자") || String(hisRows[0][1]).includes("순자산");
+                        const headerCandidates = isFirstRowHeader ? hisRows[0] : hisCols;
+                        let kospiColIdx = -1, nasdaqColIdx = -1;
+                        headerCandidates.forEach((h, idx) => {
+                            const upper = String(h || "").toUpperCase();
+                            if (upper.includes("KOSPI") || upper.includes("코스피")) kospiColIdx = idx;
+                            if (upper.includes("NASDAQ") || upper.includes("나스닥")) nasdaqColIdx = idx;
+                        });
+
+                        const dates = [], seriesMap = {}, kospiArr = [], nasdaqArr = [];
+                        DEFINED_HEADERS.filter(h => !h.isDate).forEach(h => { seriesMap[h.col] = { label: h.label, isTotal: !!h.isTotal, data: [] }; });
+
                         for (let r = (isFirstRowHeader ? 1 : 0); r < hisRows.length; r++) {
                             const row = hisRows[r];
                             if (!row || !row[0]) continue;
@@ -500,29 +666,29 @@
                             if (!dateStr || dateStr.includes("일자")) continue;
                             if (dateStr.length >= 10 && dateStr.startsWith("20")) dateStr = dateStr.substring(5).replace("-", "/");
                             dates.push(dateStr);
+
                             Object.keys(seriesMap).forEach(colIdx => { seriesMap[colIdx].data.push(parseKoreanWon(row[colIdx])); });
+                            kospiArr.push(kospiColIdx >= 0 ? parseFloatNum(row[kospiColIdx]) : null);
+                            nasdaqArr.push(nasdaqColIdx >= 0 ? parseFloatNum(row[nasdaqColIdx]) : null);
                         }
+
                         globalHistoryDates = dates;
                         globalHistorySeriesMap = seriesMap;
-                        renderHistoryComparison();
+                        globalSheetKospiArr = kospiArr;
+                        globalSheetNasdaqArr = nasdaqArr;
 
-                        const datasets = Object.keys(seriesMap).map((colIdx, idx) => {
-                            const s = seriesMap[colIdx];
-                            const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
-                            return { label: s.label, data: s.data, borderColor: color, backgroundColor: color, borderWidth: s.isTotal ? 3.5 : 1.8, tension: 0.25, pointRadius: 3, pointHoverRadius: 6, fill: false };
-                        });
-                        new Chart(document.getElementById('historyLineChart'), {
-                            type: 'line',
-                            data: { labels: dates, datasets: datasets },
-                            options: {
-                                responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-                                plugins: {
-                                    legend: { display: true, position: 'bottom', labels: { boxWidth: 12, font: { size: 11, weight: '600' }, padding: 8 } },
-                                    tooltip: { callbacks: { label: function(c) { return `${c.dataset.label}: ${c.parsed.y.toLocaleString()} 원`; } } }
-                                },
-                                scales: { y: { ticks: { callback: function(v) { return (v / 100000000).toFixed(1) + '억'; } } } }
-                            }
-                        });
+                        // 상단 알약(KOSPI/NASDAQ)이 비어있다면 시트 최신 기록값으로 보완
+                        const lastKospi = [...kospiArr].reverse().find(v => v !== null);
+                        const lastNasdaq = [...nasdaqArr].reverse().find(v => v !== null);
+                        if (lastKospi && document.getElementById('kospiVal').innerText === "-") {
+                            document.getElementById('kospiVal').innerText = lastKospi.toLocaleString();
+                        }
+                        if (lastNasdaq && document.getElementById('nasdaqVal').innerText === "-") {
+                            document.getElementById('nasdaqVal').innerText = lastNasdaq.toLocaleString();
+                        }
+
+                        renderHistoryComparison();
+                        renderHistoryChart();
                     }
                 }
             } catch (err) {
