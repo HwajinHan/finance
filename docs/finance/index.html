@@ -30,8 +30,27 @@
         }
         .hero-label { font-size: 13px; opacity: 0.85; margin-bottom: 4px; }
         .hero-total { font-size: 28px; font-weight: 800; letter-spacing: -0.5px; margin-bottom: 12px; }
-        .market-pills { display: flex; gap: 8px; border-top: 1px solid rgba(255,255,255,0.2); padding-top: 12px; font-size: 12px; }
+        .market-pills { 
+            display: flex; 
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px; 
+            border-top: 1px solid rgba(255,255,255,0.2); 
+            padding-top: 12px; 
+            font-size: 12px; 
+        }
         .market-pill { background: rgba(255,255,255,0.15); padding: 4px 10px; border-radius: 12px; }
+        .house-pill {
+            margin-left: auto;
+            background: rgba(255, 255, 255, 0.24);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            padding: 4px 11px;
+            border-radius: 12px;
+            font-weight: 600;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
 
         /* 메인 네비게이션 탭 */
         .nav-tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
@@ -146,6 +165,7 @@
             <div class="market-pills">
                 <span class="market-pill">KOSPI <strong id="kospiVal">-</strong></span>
                 <span class="market-pill">NASDAQ <strong id="nasdaqVal">-</strong></span>
+                <span class="house-pill" title="KB부동산 일반평균가 기준">🏠 우리집 <strong id="houseVal">-</strong></span>
             </div>
         </div>
 
@@ -375,7 +395,6 @@
             return { cols, rows };
         }
 
-        // 메인 탭 전환 함수 (명확한 element 참조)
         function switchMainTab(tabId, btnElement) {
             document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
             document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -385,7 +404,6 @@
             if (btnElement) btnElement.classList.add('active');
         }
 
-        // 분류 관점 전환 함수
         function changePerspective(type, chipElement) {
             if (chipElement) {
                 document.querySelectorAll('.filter-chip').forEach(btn => btn.classList.remove('active'));
@@ -510,7 +528,6 @@
             }
         }
 
-        // 세부 탭 상세 테이블 렌더러
         function renderDetailedSection(rows, tableBodyId, totalElementId, countElementId) {
             let html = "";
             let itemCount = 0;
@@ -583,6 +600,22 @@
 
         async function initApp() {
             try {
+                // 0. 우리집 KB시세 JSON 로드 (docs/finance/house_price.json)
+                fetch(`./house_price.json?t=${Date.now()}`)
+                    .then(res => res.json())
+                    .then(house => {
+                        if (house.price_won && house.price_won > 0) {
+                            const eok = (house.price_won / 100000000).toFixed(2);
+                            const dateTag = house.date ? ` (${house.date})` : "";
+                            document.getElementById('houseVal').innerText = `${eok}억${dateTag}`;
+                        } else {
+                            document.getElementById('houseVal').innerText = house.date || "-";
+                        }
+                    })
+                    .catch(() => {
+                        document.getElementById('houseVal').innerText = "-";
+                    });
+
                 // 1. 대시보드 탭 로드
                 const dashData = await fetchSheetFullDataByName(APP_CONFIG.TABS.DASHBOARD);
                 const dashRows = dashData.rows;
