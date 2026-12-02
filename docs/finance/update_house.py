@@ -3,7 +3,6 @@ import json
 import requests
 
 def fetch_index_price(symbol):
-    """야후 파이낸스 공개 차트 API로 KOSPI(^KS11), NASDAQ(^IXIC) 종가 조회"""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
     headers = {"User-Agent": "Mozilla/5.0"}
     try:
@@ -41,14 +40,20 @@ def main():
         items[0]
     )
 
-    price_man = int(str(selected.get("매매일반평균가", "0")).replace(",", "").strip())
+    # 아까 6억 2,500만 원을 찾아냈던 키 후보 탐색 복원
+    price_man = 0
+    for key in ["매매일반평균가", "일반평균가", "매매평균가", "매매하한가"]:
+        val = str(selected.get(key, "0")).replace(",", "").strip()
+        if val.isdigit() and int(val) > 0:
+            price_man = int(val)
+            break
+
     base_date = str(selected.get("시세기준년월일", selected.get("기준년월일", ""))).strip()
     formatted_date = (
         f"{base_date[2:4]}.{base_date[4:6]}.{base_date[6:8]}"
         if len(base_date) == 8 else "KB시세"
     )
 
-    # KOSPI, NASDAQ 함께 조회
     kospi_val = fetch_index_price("^KS11")
     nasdaq_val = fetch_index_price("^IXIC")
 
