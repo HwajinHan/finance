@@ -44,6 +44,17 @@
         .diff-mode-btn.active { background: #ffffff; color: var(--primary); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
         .diff-mode-btn.active-kospi { background: #fef2f2; color: #dc2626; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
         .diff-mode-btn.active-nasdaq { background: #f5f3ff; color: #7c3aed; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+        
+        /* 터치하기 편한 커스텀 범례 칩 스타일 */
+        .custom-legend-wrap { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+        .legend-hint { font-size: 11px; color: var(--text-sub); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+        .custom-legend-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+        .legend-chip { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600; border: 1px solid var(--border); background: #ffffff; color: var(--text-main); cursor: pointer; transition: all 0.15s ease; user-select: none; }
+        .legend-chip .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+        .legend-chip.is-dimmed { opacity: 0.38; background: #f8fafc; color: var(--text-sub); }
+        .legend-chip.is-solo { border-width: 1.5px; box-shadow: 0 2px 5px rgba(0,0,0,0.06); font-weight: 700; }
+        .legend-reset-btn { background: #eff6ff; color: var(--primary); border: 1px solid #bfdbfe; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer; }
+
         .diff-period-tag { font-size: 11.5px; font-weight: 600; color: var(--text-sub); background: #f8fafc; border: 1px solid var(--border); padding: 3px 9px; border-radius: 8px; margin-bottom: 10px; display: inline-block; }
         .diff-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--border); font-size: 13px; }
         .diff-row:last-child { border-bottom: none; }
@@ -128,8 +139,15 @@
                         <button class="diff-mode-btn" id="btnOverlayNasdaq" onclick="toggleIndexOverlay('nasdaq')">NASDAQ</button>
                     </div>
                 </div>
-                <div style="position: relative; width: 100%; height: 350px;">
+                <div style="position: relative; width: 100%; height: 340px;">
                     <canvas id="historyLineChart"></canvas>
+                </div>
+                <div class="custom-legend-wrap">
+                    <div class="legend-hint">
+                        <span id="legendGuideText">항목을 누르면 해당 선만 남겨 Y축이 자동 확대됩니다</span>
+                        <button class="legend-reset-btn" id="btnResetLegend" style="display:none;" onclick="resetLegendSelection()">전체 보기</button>
+                    </div>
+                    <div class="custom-legend-grid" id="historyCustomLegend"></div>
                 </div>
             </div>
 
@@ -217,6 +235,7 @@
         let globalSheetKospiArr = [];
         let globalSheetNasdaqArr = [];
         let activeIndexOverlay = 'none';
+        let soloSeriesColKey = null; // null이면 전체 표시, 특정 colKey면 해당 선만 단독 표시
         let currentDiffMode = 'prev';
 
         function parseKoreanWon(valStr) {
@@ -250,6 +269,20 @@
             if (absVal >= 100000000) return `${sign}${(absVal / 100000000).toFixed(2)}억`;
             if (absVal >= 10000) return `${sign}${Math.round(absVal / 10000).toLocaleString()}만`;
             return `${sign}${absVal.toLocaleString()}원`;
+        }
+
+        // Y축 눈금 포맷터: 줌인되었을 때 백만 원/십만 원 단위 변동도 읽히도록 세밀하게 표시
+        function formatYAxisWon(val) {
+            if (val === 0) return '0';
+            if (val >= 100000000) {
+                const eok = val / 100000000;
+                // 줌인 상태(단독 선택)일 때는 소수점 둘째 자리(백만 원 단위)까지 표시
+                return soloSeriesColKey !== null ? eok.toFixed(2) + '억' : eok.toFixed(1) + '억';
+            }
+            if (val >= 10000) {
+                return Math.round(val / 10000).toLocaleString() + '만';
+            }
+            return val.toLocaleString();
         }
 
         function isHouseIncluded() {
@@ -367,6 +400,57 @@
             }
         }
 
+        // 커스텀 범례 칩 렌더링 및 단독(Solo) 선택 제어
+        function selectSoloLegend(colKey) {
+            if (soloSeriesColKey === colKey) {
+                soloSeriesColKey = null; // 이미 선택된 칩을 다시 누르면 전체 보기로 복귀
+            } else {
+                soloSeriesColKey = colKey;
+            }
+            renderHistoryChart();
+        }
+
+        function resetLegendSelection() {
+            soloSeriesColKey = null;
+            renderHistoryChart();
+        }
+
+        function renderCustomLegendChips() {
+            if (!globalHistorySeriesMap) return;
+            const container = document.getElementById('historyCustomLegend');
+            const resetBtn = document.getElementById('btnResetLegend');
+            const guideText = document.getElementById('legendGuideText');
+
+            if (soloSeriesColKey !== null) {
+                resetBtn.style.display = 'inline-block';
+                const activeLabel = globalHistorySeriesMap[soloSeriesColKey]?.label || '';
+                guideText.innerText = `📌 [${activeLabel}] 단독 확대 중 (다시 누르면 전체 복귀)`;
+            } else {
+                resetBtn.style.display = 'none';
+                guideText.innerText = '항목을 누르면 해당 선만 남겨 Y축이 자동 확대됩니다';
+            }
+
+            const colKeys = Object.keys(globalHistorySeriesMap);
+            let html = '';
+            colKeys.forEach((colIdx, idx) => {
+                const s = globalHistorySeriesMap[colIdx];
+                const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
+                const isSolo = (soloSeriesColKey === colIdx);
+                const isDimmed = (soloSeriesColKey !== null && !isSolo);
+
+                let chipClass = 'legend-chip';
+                if (isSolo) chipClass += ' is-solo';
+                if (isDimmed) chipClass += ' is-dimmed';
+
+                const borderStyle = isSolo ? `border-color:${color}; background:${color}12;` : '';
+                html += `<button type="button" class="${chipClass}" style="${borderStyle}" onclick="selectSoloLegend('${colIdx}')">
+                    <span class="dot" style="background:${color};"></span>
+                    <span>${s.label}</span>
+                </button>`;
+            });
+            container.innerHTML = html;
+        }
+
         function toggleIndexOverlay(target) {
             if (activeIndexOverlay === target && target !== 'none') {
                 activeIndexOverlay = 'none';
@@ -387,36 +471,66 @@
 
         function renderHistoryChart() {
             if (!globalHistoryDates.length || !globalHistorySeriesMap) return;
+            renderCustomLegendChips();
+
             if (historyChartInstance) {
                 historyChartInstance.destroy();
                 historyChartInstance = null;
             }
 
-            const datasets = Object.keys(globalHistorySeriesMap).map((colIdx, idx) => {
+            const allKeys = Object.keys(globalHistorySeriesMap);
+            const datasets = [];
+            let visibleAssetValues = [];
+
+            allKeys.forEach((colIdx, idx) => {
+                // 단독 선택 모드일 때는 선택된 1개 선만 데이터셋에 포함
+                if (soloSeriesColKey !== null && soloSeriesColKey !== colIdx) return;
+
                 const s = globalHistorySeriesMap[colIdx];
                 const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
-                return {
+                const isSolo = (soloSeriesColKey === colIdx);
+
+                s.data.forEach(v => {
+                    if (v !== null && v > 0) visibleAssetValues.push(v);
+                });
+
+                datasets.push({
                     label: s.label,
                     data: s.data,
                     yAxisID: 'y',
                     borderColor: color,
                     backgroundColor: color,
-                    borderWidth: s.isTotal ? 3.5 : 1.8,
+                    borderWidth: (s.isTotal || isSolo) ? 3.2 : 1.8,
                     tension: 0.25,
-                    pointRadius: 3,
+                    pointRadius: isSolo ? 4 : 3,
                     pointHoverRadius: 6,
                     fill: false
-                };
+                });
             });
 
-            const scalesConfig = {
-                y: {
-                    type: 'linear',
-                    position: 'left',
-                    ticks: { callback: function(v) { return (v / 100000000).toFixed(1) + '억'; } }
+            // 왼쪽 Y축 스케일 계산: 단독 선택 시 해당 선의 최소~최대 구간을 꽉 채워 자동 확대
+            const leftYScale = {
+                type: 'linear',
+                position: 'left',
+                ticks: {
+                    font: { size: 11, weight: '600' },
+                    callback: function(v) { return formatYAxisWon(v); }
                 }
             };
 
+            if (soloSeriesColKey !== null && visibleAssetValues.length > 0) {
+                const minAsset = Math.min(...visibleAssetValues);
+                const maxAsset = Math.max(...visibleAssetValues);
+                const diff = maxAsset - minAsset;
+                // 변동폭 위아래로 15% 여유만 주어 미세한 백만 원 단위 출렁임을 극대화
+                const margin = diff > 0 ? diff * 0.15 : Math.max(1000000, maxAsset * 0.01);
+                leftYScale.min = Math.max(0, minAsset - margin);
+                leftYScale.max = maxAsset + margin;
+            }
+
+            const scalesConfig = { y: leftYScale };
+
+            // 오른쪽 Y축: KOSPI / NASDAQ 오버레이
             if (activeIndexOverlay === 'kospi' || activeIndexOverlay === 'nasdaq') {
                 const isKospi = activeIndexOverlay === 'kospi';
                 const indexArr = isKospi ? globalSheetKospiArr : globalSheetNasdaqArr;
@@ -428,7 +542,7 @@
                     const maxVal = Math.max(...validVals);
                     const minVal = Math.min(...validVals);
                     const spread = maxVal - minVal;
-                    const pad = spread > 0 ? spread * 0.25 : maxVal * 0.05;
+                    const pad = spread > 0 ? spread * 0.18 : maxVal * 0.05;
 
                     datasets.push({
                         label: indexLabel,
@@ -448,8 +562,8 @@
                     scalesConfig.y1 = {
                         type: 'linear',
                         position: 'right',
-                        suggestedMin: Math.max(0, minVal - pad),
-                        suggestedMax: maxVal + pad,
+                        min: Math.max(0, minVal - pad),
+                        max: maxVal + pad,
                         title: {
                             display: true,
                             text: indexLabel,
@@ -474,7 +588,8 @@
                     maintainAspectRatio: false,
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
-                        legend: { display: true, position: 'bottom', labels: { boxWidth: 12, font: { size: 11, weight: '600' }, padding: 8 } },
+                        // 기본 캔버스 범례는 숨기고 하단 커스텀 버튼 칩으로 대체
+                        legend: { display: false },
                         tooltip: {
                             callbacks: {
                                 label: function(c) {
@@ -646,7 +761,6 @@
                         const isFirstRowHeader = String(hisRows[0][0]).includes("일자") || String(hisRows[0][1]).includes("순자산");
                         const headerCandidates = isFirstRowHeader ? hisRows[0] : hisCols;
 
-                        // 실제 시트 구조 기준 기본 인덱스 고정: 5열(F)=KOSPI, 7열(H)=NASDAQ
                         let kospiColIdx = 5;
                         let nasdaqColIdx = 7;
 
