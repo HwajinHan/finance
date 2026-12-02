@@ -600,7 +600,7 @@
 
         async function initApp() {
             try {
-                // 0. 우리집 KB시세 JSON 로드 (docs/finance/house_price.json)
+                // 0. 우리집 KB시세 + KOSPI/NASDAQ 로드 (docs/finance/house_price.json)
                 fetch(`./house_price.json?t=${Date.now()}`)
                     .then(res => res.json())
                     .then(house => {
@@ -610,6 +610,12 @@
                             document.getElementById('houseVal').innerText = `${eok}억${dateTag}`;
                         } else {
                             document.getElementById('houseVal').innerText = house.date || "-";
+                        }
+                        if (house.kospi && house.kospi !== "-") {
+                            document.getElementById('kospiVal').innerText = house.kospi;
+                        }
+                        if (house.nasdaq && house.nasdaq !== "-") {
+                            document.getElementById('nasdaqVal').innerText = house.nasdaq;
                         }
                     })
                     .catch(() => {
@@ -634,7 +640,7 @@
                 globalTotalWorthNum = parseKoreanWon(totalWorth);
                 document.getElementById('totalNetWorth').innerText = (typeof totalWorth === 'number' ? totalWorth.toLocaleString() : totalWorth) + " 원";
 
-                // KOSPI / NASDAQ
+                // KOSPI / NASDAQ (시트 값이 있을 경우 덮어쓰기)
                 let kospi = "-";
                 let nasdaq = "-";
                 for (let r = 0; r < Math.min(3, dashRows.length); r++) {
@@ -650,8 +656,8 @@
                         }
                     });
                 }
-                document.getElementById('kospiVal').innerText = kospi || "-";
-                document.getElementById('nasdaqVal').innerText = nasdaq || "-";
+                if (kospi && kospi !== "-") document.getElementById('kospiVal').innerText = kospi;
+                if (nasdaq && nasdaq !== "-") document.getElementById('nasdaqVal').innerText = nasdaq;
 
                 // 원본 자산군 추출
                 globalRawItems = [];
