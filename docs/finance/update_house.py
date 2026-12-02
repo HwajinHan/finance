@@ -2,50 +2,82 @@ import os
 import json
 import requests
 
-def main():
-    apt_id = "29981"
-    target_area = "59"  # 실제 전용면적 앞 2자리로 변경 가능 (예: "59", "84")
-
-    url = f"https://api.kbland.kr/land-price/price/fastPriceInfo?단지기본일련번호={apt_id}"
+def fetch_from_kbland(apt_id, target_area):
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         "Referer": f"https://kbland.kr/c/{apt_id}",
-        "Origin": "https://kbland.kr"
+        "Origin": "https://kbland.kr",
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "ko-KR,ko;q=0.9,en-US;q=0.8"
     }
 
-    res = requests.get(url, headers=headers, timeout=15)
-    res.raise_for_status()
-    data = res.json()
+    # 시도할 KB부동산 내부 API 후보 2가지
+    endpoints = [
+        f"https://api.kbland.kr/land-price/price/fastPriceInfo?단지기본일련번호={apt_id}",
+        f"https://api.kbland.kr/land-complex/complex/mpriByType?단지기본일련번호={apt_id}"
+    ]
 
-    items = data.get("dataBody", {}).get("data", [])
-    if not items:
-        raise ValueError("KB시세 응답 데이터가 비어 있습니다.")
+    for url in endpoints:
+        try:
+            res = requests.get(url, headers=headers, timeout=15)
+            print(f"[{url}] 상태코드: {res.status_code}")
+            data = res.json()
+            body = data.get("dataBody", {})
+            raw_data = body.get("data")
 
-    # 지정 면적 찾기 (없으면 첫 번째 평형 사용)
-    selected = next(
-        (item for item in items if str(item.get("전용면적", "")).startswith(target_area)),
-        items[0]
-    )
+            # 응답이 리스트인 경우와 딕셔너리 내부 리스트인 경우 모두 처리
+            items = []
+            if isinstance(raw_data, list):
+                items = raw_data
+            elif isinstance(raw_data, dict):
+                for v in raw_data.values():
+                    if isinstance(v, list) and len(v) > 0:
+                        items = v
+                        break
 
-    kb_price_man = int(selected.get("매매일반평균가", 0))
-    base_date = str(selected.get("시세기준년월일", ""))
-    area_label = selected.get("전용면적", "")
+            if not items:
+                print(f"응답 구조 확인용 로그: {str(data)[:300]}")
+                continue
 
-    if kb_price_man <= 0:
-        raise ValueError(f"유효하지 않은 시세 값: {selected}")
+            selected = next(
+                (item for item in items if str(item.get("전용면적", item.get("공급면적", ""))).startswith(target_area)),
+                items[0]
+            )
 
-    formatted_date = (
-        f"{base_date[2:4]}.{base_date[4:6]}.{base_date[6:8]}"
-        if len(base_date) == 8 else "KB시세"
-    )
+            # 시세 키 후보 탐색 (매매일반평균가 / 일반평균가 / 매매평균가)
+            price_man = 0
+            for key in ["매매일반평균가", "일반평균가", "매매평균가", "매매하한가"]:
+                val = str(selected.get(key, "0")).replace(",", "").strip()
+                if val.isdigit() and int(val) > 0:
+                    price_man = int(val)
+                    break
 
-    result = {
-        "apt_id": apt_id,
-        "area": area_label,
-        "price_won": kb_price_man * 10000,
-        "date": formatted_date,
-        "source": "KB시세"
-    }
+            if price_man > 0:
+                base_date = str(selected.get("시세기준년월일", selected.get("기준년월일", ""))).strip()
+                formatted_date = (
+                    f"{base_date[2:4]}.{base_date[4:6]}.{base_date[6:8]}"
+                    if len(base_date) == 8 else "KB시세"
+                )
+                return {
+                    "apt_id": apt_id,
+                    "area": str(selected.get("전용면적", target_area)),
+                    "price_won": price_man * 10000,
+                    "date": formatted_date,
+                    "source": "KB시세"
+                }
+        except Exception as e:
+            print(f"엔드포인트 호출 예외 ({url}): {e}")
+
+    return None
+
+def main():
+    apt_id = "29981"
+    target_area = "59"  # 전용면적 앞 2자리 (예: "59", "84")
+
+    result = fetch_from_kbland(apt_id, target_area)
+
+    if not result:
+        raise ValueError("KB시세 응답에서 가격을 추출하지 못했습니다. 위 '응답 구조 확인용 로그'를 확인해 주세요.")
 
     os.makedirs("docs/finance", exist_ok=True)
     with open("docs/finance/house_price.json", "w", encoding="utf-8") as f:
