@@ -25,7 +25,7 @@ jobs:
         run: pip install requests
 
       - name: Run KB price fetcher
-        run: python docs/update_house.py
+        run: python docs/finance/update_house.py
 
       - name: Commit and push if changed
         run: |
