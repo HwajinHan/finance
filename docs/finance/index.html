@@ -1,6 +1,4 @@
-<!DOCTYPE html>
-<html lang="ko">
-<head>
+<!DOCTYPE html><html lang="ko"><head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>통합 자산 관리 대시보드</title>
@@ -73,9 +71,7 @@
         th { background: #f8fafc; color: var(--text-sub); font-size: 12px; }
         .num-col { text-align: right; }
         .loading { text-align: center; padding: 30px 0; color: var(--text-sub); font-size: 13px; }
-    </style>
-</head>
-<body>
+    </style></head><body>
     <div class="container">
         <div class="hero-card">
             <div class="hero-top-row">
@@ -220,7 +216,7 @@
         let globalHistorySeriesMap = null;
         let globalSheetKospiArr = [];
         let globalSheetNasdaqArr = [];
-        let activeIndexOverlay = 'none'; // 'none' | 'kospi' | 'nasdaq'
+        let activeIndexOverlay = 'none';
         let currentDiffMode = 'prev';
 
         function parseKoreanWon(valStr) {
@@ -371,7 +367,6 @@
             }
         }
 
-        // KOSPI / NASDAQ 단일 오버레이 토글 (같은 버튼을 다시 눌러도 꺼짐)
         function toggleIndexOverlay(target) {
             if (activeIndexOverlay === target && target !== 'none') {
                 activeIndexOverlay = 'none';
@@ -397,7 +392,6 @@
                 historyChartInstance = null;
             }
 
-            // 1. 기존 자산군별 선들은 항상 그대로 유지 (왼쪽 Y축)
             const datasets = Object.keys(globalHistorySeriesMap).map((colIdx, idx) => {
                 const s = globalHistorySeriesMap[colIdx];
                 const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
@@ -423,7 +417,6 @@
                 }
             };
 
-            // 2. KOSPI 또는 NASDAQ 중 선택된 1개 지수를 오른쪽 Y축(y1)으로 겹쳐 표시
             if (activeIndexOverlay === 'kospi' || activeIndexOverlay === 'nasdaq') {
                 const isKospi = activeIndexOverlay === 'kospi';
                 const indexArr = isKospi ? globalSheetKospiArr : globalSheetNasdaqArr;
@@ -434,7 +427,6 @@
                 if (validVals.length > 0) {
                     const maxVal = Math.max(...validVals);
                     const minVal = Math.min(...validVals);
-                    // 최대/최소 구간이 차트 중앙부에 선명하게 배치되도록 상하 여백 계산
                     const spread = maxVal - minVal;
                     const pad = spread > 0 ? spread * 0.25 : maxVal * 0.05;
 
@@ -634,19 +626,30 @@
 
                 if (APP_CONFIG.TABS.HISTORY) {
                     const hisData = await fetchSheetFullDataByName(APP_CONFIG.TABS.HISTORY);
-                    const hisRows = hisData.rows;
+                    const hisRows = hisData.rows || [];
                     const hisCols = hisData.cols || [];
-                    if (hisRows && hisRows.length > 0) {
+                    if (hisRows.length > 0) {
                         const DEFINED_HEADERS = [
-                            { col: 0, label: "기록 일자", isDate: true }, { col: 1, label: "총 순자산", isTotal: true },
-                            { col: 2, label: "현금가능 자산" }, { col: 3, label: "1.유동현금" }, { col: 4, label: "2-1.국내주식" },
-                            { col: 6, label: "2-2.해외주식" }, { col: 8, label: "3.ISA" }, { col: 9, label: "4.연금&보험" },
-                            { col: 10, label: "5.퇴직연금(IRP)" }, { col: 11, label: "국민연금" }, { col: 12, label: "퇴직금" }
+                            { col: 0, label: "기록 일자", isDate: true },
+                            { col: 1, label: "총 순자산", isTotal: true },
+                            { col: 2, label: "현금가능 자산" },
+                            { col: 3, label: "1.유동현금" },
+                            { col: 4, label: "2-1.국내주식" },
+                            { col: 6, label: "2-2.해외주식" },
+                            { col: 8, label: "3.ISA" },
+                            { col: 9, label: "4.연금&보험" },
+                            { col: 10, label: "5.퇴직연금(IRP)" },
+                            { col: 11, label: "국민연금" },
+                            { col: 12, label: "퇴직금" }
                         ];
 
                         const isFirstRowHeader = String(hisRows[0][0]).includes("일자") || String(hisRows[0][1]).includes("순자산");
                         const headerCandidates = isFirstRowHeader ? hisRows[0] : hisCols;
-                        let kospiColIdx = -1, nasdaqColIdx = -1;
+
+                        // 실제 시트 구조 기준 기본 인덱스 고정: 5열(F)=KOSPI, 7열(H)=NASDAQ
+                        let kospiColIdx = 5;
+                        let nasdaqColIdx = 7;
+
                         headerCandidates.forEach((h, idx) => {
                             const upper = String(h || "").toUpperCase();
                             if (upper.includes("KOSPI") || upper.includes("코스피") || upper.includes("KOSDAQ") || upper.includes("코스닥")) kospiColIdx = idx;
@@ -665,8 +668,8 @@
                             dates.push(dateStr);
 
                             Object.keys(seriesMap).forEach(colIdx => { seriesMap[colIdx].data.push(parseKoreanWon(row[colIdx])); });
-                            kospiArr.push(kospiColIdx >= 0 ? parseFloatNum(row[kospiColIdx]) : null);
-                            nasdaqArr.push(nasdaqColIdx >= 0 ? parseFloatNum(row[nasdaqColIdx]) : null);
+                            kospiArr.push(parseFloatNum(row[kospiColIdx]));
+                            nasdaqArr.push(parseFloatNum(row[nasdaqColIdx]));
                         }
 
                         globalHistoryDates = dates;
@@ -692,6 +695,4 @@
             }
         }
         window.onload = initApp;
-    </script>
-</body>
-</html>
+    </script></body></html>
