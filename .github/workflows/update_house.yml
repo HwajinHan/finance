@@ -1,0 +1,36 @@
+name: Update KB House Price
+
+on:
+  schedule:
+    # 매주 토요일 오전 0시 UTC = 한국시간(KST) 토요일 오전 9시 실행
+    - cron: '0 0 * * 6'
+  workflow_dispatch: # GitHub에서 수동 즉시 실행 버튼 활성화
+
+permissions:
+  contents: write # 레포지토리에 JSON 커밋 권한 부여
+
+jobs:
+  update-price:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Run KB price fetcher
+        run: python docs/update_house.py
+
+      - name: Commit and push if changed
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add docs/finance/house_price.json
+          git diff --staged --quiet || git commit -m "chore: update KB house price"
+          git push
