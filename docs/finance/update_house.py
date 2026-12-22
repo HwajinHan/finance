@@ -42,7 +42,7 @@ def main():
 
     # 아까 6억 2,500만 원을 찾아냈던 키 후보 탐색 복원
     price_man = 0
-    for key in ["매매일반평균가", "일반평균가", "매매평균가", "매매하한가"]:
+    for key in ["매매일반거래가", "매매일반평균가", "일반평균가", "매매평균가", "매매하한가"]:
         val = str(selected.get(key, "0")).replace(",", "").strip()
         if val.isdigit() and int(val) > 0:
             price_man = int(val)
