@@ -255,6 +255,15 @@
             return parseInt(str.replace(/[^0-9]/g, ''), 10) || 0;
         }
 
+        // 빈 셀·미입력 값은 null로 두어 선이 0으로 떨어지지 않고 빈 구간으로 표시되게 한다 (부동산(KB) 등 선택 입력 열용)
+        function parseOptionalWon(valStr) {
+            if (valStr === null || valStr === undefined) return null;
+            const str = String(valStr).trim();
+            if (!str) return null;
+            const num = parseKoreanWon(str);
+            return num > 0 ? num : null;
+        }
+
         function parseFloatNum(valStr) {
             if (valStr === null || valStr === undefined || valStr === "") return null;
             if (typeof valStr === 'number') return valStr > 0 ? valStr : null;
@@ -415,6 +424,10 @@
             renderHistoryChart();
         }
 
+        function getSeriesColor(s, idx) {
+            return s.color || (s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length]);
+        }
+
         function renderCustomLegendChips() {
             if (!globalHistorySeriesMap) return;
             const container = document.getElementById('historyCustomLegend');
@@ -434,7 +447,7 @@
             let html = '';
             colKeys.forEach((colIdx, idx) => {
                 const s = globalHistorySeriesMap[colIdx];
-                const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
+                const color = getSeriesColor(s, idx);
                 const isSolo = (soloSeriesColKey === colIdx);
                 const isDimmed = (soloSeriesColKey !== null && !isSolo);
 
@@ -487,7 +500,7 @@
                 if (soloSeriesColKey !== null && soloSeriesColKey !== colIdx) return;
 
                 const s = globalHistorySeriesMap[colIdx];
-                const color = s.isTotal ? '#1e3a8a' : COLOR_PALETTE[(idx - 1 + COLOR_PALETTE.length) % COLOR_PALETTE.length];
+                const color = getSeriesColor(s, idx);
                 const isSolo = (soloSeriesColKey === colIdx);
 
                 s.data.forEach(v => {
@@ -755,7 +768,9 @@
                             { col: 9, label: "4.연금&보험" },
                             { col: 10, label: "5.퇴직연금(IRP)" },
                             { col: 11, label: "국민연금" },
-                            { col: 12, label: "퇴직금" }
+                            { col: 12, label: "퇴직금" },
+                            { col: 13, label: "부동산(KB)", color: "#0ea5e9", optional: true },
+                            { col: 14, label: "총 순자산(부동산 포함)", isTotal: true, color: "#0f766e", derived: true }
                         ];
 
                         const isFirstRowHeader = String(hisRows[0][0]).includes("일자") || String(hisRows[0][1]).includes("순자산");
@@ -771,7 +786,7 @@
                         });
 
                         const dates = [], seriesMap = {}, kospiArr = [], nasdaqArr = [];
-                        DEFINED_HEADERS.filter(h => !h.isDate).forEach(h => { seriesMap[h.col] = { label: h.label, isTotal: !!h.isTotal, data: [] }; });
+                        DEFINED_HEADERS.filter(h => !h.isDate).forEach(h => { seriesMap[h.col] = { label: h.label, isTotal: !!h.isTotal, color: h.color || null, optional: !!h.optional, derived: !!h.derived, data: [] }; });
 
                         for (let r = (isFirstRowHeader ? 1 : 0); r < hisRows.length; r++) {
                             const row = hisRows[r];
@@ -781,9 +796,21 @@
                             if (dateStr.length >= 10 && dateStr.startsWith("20")) dateStr = dateStr.substring(5).replace("-", "/");
                             dates.push(dateStr);
 
-                            Object.keys(seriesMap).forEach(colIdx => { seriesMap[colIdx].data.push(parseKoreanWon(row[colIdx])); });
+                            Object.keys(seriesMap).forEach(colIdx => {
+                                const s = seriesMap[colIdx];
+                                if (s.derived) return;
+                                s.data.push(s.optional ? parseOptionalWon(row[colIdx]) : parseKoreanWon(row[colIdx]));
+                            });
                             kospiArr.push(parseFloatNum(row[kospiColIdx]));
                             nasdaqArr.push(parseFloatNum(row[nasdaqColIdx]));
+                        }
+
+                        // 총 순자산(부동산 포함) = 총 순자산(금융) + 부동산(KB). 한쪽이라도 비어 있으면 null 처리
+                        if (seriesMap[14] && seriesMap[1] && seriesMap[13]) {
+                            seriesMap[14].data = seriesMap[1].data.map((totalVal, i) => {
+                                const houseVal = seriesMap[13].data[i];
+                                return (totalVal > 0 && houseVal !== null) ? totalVal + houseVal : null;
+                            });
                         }
 
                         globalHistoryDates = dates;
